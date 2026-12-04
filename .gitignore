@@ -328,3 +328,7 @@ failed_datas/
 # Local workspace meta
 .workspace/
 WORKSPACE.md
+
+# 데이터 분석 모델 — 분석 전용 가상환경·중복 실행 방지 잠금 파일
+.venv-ana/
+.run_analysis.lock
