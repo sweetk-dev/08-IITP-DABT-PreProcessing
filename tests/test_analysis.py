@@ -293,13 +293,16 @@ class AnalysisWiringTests(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
-@unittest.skipUnless(ITEST_URL and HAVE_DEPS, 'ITEST_DB_URL 미설정 — DB 통합 테스트 생략')
+# 실행 여부는 ITEST_DB_URL 하나로 정한다(test_itest_db_guard 의 규칙). 분석 의존성이 없으면 setUpClass 에서 건너뛴다.
+@unittest.skipUnless(ITEST_URL, 'ITEST_DB_URL 미설정 — DB 통합 테스트 생략')
 class AnalysisStoreDbTests(unittest.TestCase):
     """결과 적재·검토 상태 이어 받기. itest_ana 스키마에 결과 표를 복제해 그곳에만 쓴다."""
     SCHEMA = 'itest_ana'
 
     @classmethod
     def setUpClass(cls):
+        if not HAVE_DEPS:
+            raise unittest.SkipTest('분석 의존성 없음(requirements-analysis.txt)')
         from sqlalchemy import create_engine, text
         cls.text = staticmethod(text)
         admin = create_engine(ITEST_URL)
