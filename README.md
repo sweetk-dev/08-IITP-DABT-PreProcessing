@@ -1,6 +1,6 @@
 # 장애인 이동편의 공공데이터 멀티소스 수집·전처리 툴
 
-![version](https://img.shields.io/badge/version-v1.27.0-blue)
+![version](https://img.shields.io/badge/version-v1.27.1-blue)
 
 ## 개요
 장애인 이동편의·편의시설 관련 공공데이터를 소스별 수집 어댑터로 수집해, 파일 저장·정제·DB 적재까지 처리하는 Python 기반 툴입니다.
@@ -13,6 +13,8 @@
 - 현행 아키텍처: [docs/design/107-current-architecture.md](docs/design/107-current-architecture.md)
 
 > 이슈 #29 (v1.5.0) — 멀티 외부 API 소스 지원. `--ext-sys` CLI 또는 `EXT_SYS` 환경변수로 수집 대상 소스를 선택. 미지정 시 KOSIS 가 default (후방호환).
+
+> v1.27.1 — 통계 이상 탐지 알림을 점수 상위 비율(0.5%) 대신 **최소 점수 0.3 이상**으로 고른다. 평가의 알림 비율 1% 운영점과 같은 기준이며, 원천에 문제가 없으면 목록이 비어 있게 된다.
 
 > v1.27.0 — **데이터 분석 모델(머신러닝)** `analysis/` 추가. 지원고용 훈련 탈락 요인(이진 로지스틱 회귀), 장애 특성별 취업 직종군(다항 로지스틱 회귀), KOSIS 통계 이상 값 탐지(인위 오류 학습 분류 모델) 3종을 교차검증과 함께 돌려 결과를 분석 결과 테이블(`ana_*`)에 적재한다. 의존성은 `requirements-analysis.txt` 로 분리(분석 전용 가상환경), 정기 실행은 `scripts/run_analysis.sh`. 01 v1.20.0 과 함께 적용한다. 아래 「데이터 분석 모델」·`docs/ml/README.md` 참고.
 

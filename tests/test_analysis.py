@@ -224,6 +224,10 @@ class AnomalyTests(unittest.TestCase):
         self.assertEqual(list(rows.score_rank), list(range(1, len(rows) + 1)))
         self.assertTrue((rows.score.diff().dropna() <= 1e-12).all())
         self.assertIsNotNone(r['metrics']['recall_1pct'])
+        op = r['metrics']['min_score_op']
+        self.assertEqual(op['min_score'], A.MIN_SCORE)
+        self.assertEqual(len(r['metrics']['score_bins']), len(A.SCORE_BINS) - 1)
+        self.assertTrue(((rows.score >= A.MIN_SCORE) | (rows.reason == '비율 범위(0~100) 밖')).all())
 
     def test_small_count_floor_and_table_year_cap(self):
         from analysis import anomaly as A
@@ -235,17 +239,34 @@ class AnomalyTests(unittest.TestCase):
         k = synth_kosis(40)
         k.loc[k.tbl_id == 'DT_T0', 'dt'] = '5'                # DT_T0 은 늘 5명 → 변화 0 → 하한에 걸림
         s = A.build_series(k)
-        old = (A.ALERT_RATE, A.PER_TABLE_YEAR_MAX)
+        old = (A.MIN_SCORE, A.PER_TABLE_YEAR_MAX)
         try:
-            A.ALERT_RATE, A.PER_TABLE_YEAR_MAX = 1.0, 3
+            A.MIN_SCORE, A.PER_TABLE_YEAR_MAX = 0.0, 3
             rows, summ = A.score_real(s, Const())
         finally:
-            A.ALERT_RATE, A.PER_TABLE_YEAR_MAX = old
+            A.MIN_SCORE, A.PER_TABLE_YEAR_MAX = old
         R = pd.DataFrame(rows)
         self.assertNotIn('DT_T0', set(R.tbl_id))
         self.assertGreater(summ['small_change_excluded'], 0)
         self.assertLessEqual(R.groupby(['tbl_id', 'prd_de']).size().max(), 3)
         self.assertEqual(summ['folded'], summ['above_threshold'] - summ['alerts'])
+
+    def test_min_score_cut(self):
+        """점수가 최소 점수 미만인 값은 알림에 오르지 않고, 건수는 요약에 남는다."""
+        from analysis import anomaly as A
+
+        class Half:   # 계열 번호가 짝수면 0.9, 홀수면 0.1 — 최소 점수 0.3 경계 양쪽
+            def __init__(self, s): self.s = s
+            def predict_proba(self, X):
+                p = np.where(self.s.sid.to_numpy() % 2 == 0, 0.9, 0.1)
+                return np.column_stack([1 - p, p])
+
+        s = A.build_series(synth_kosis(60))
+        rows, summ = A.score_real(s, Half(A.features(s)))
+        R = pd.DataFrame(rows)
+        self.assertTrue((R.score >= A.MIN_SCORE).all())
+        self.assertGreater(summ['below_min_score'], 0)
+        self.assertEqual(set(R.score.round(1)), {0.9})
 
     def test_reason_text(self):
         from analysis import anomaly as A
@@ -271,7 +292,9 @@ class RunnerCsvTests(unittest.TestCase):
             for m in ALL_MODELS:
                 doc = json.load(open(os.path.join(out, f'{m}.json'), encoding='utf-8'))
                 self.assertEqual(doc['model_cd'], m)
-                self.assertTrue(doc['rows'])
+                self.assertIn('metrics', doc)
+                if m != 'KOSIS_ANOMALY':     # 오류를 심지 않은 통계는 알림이 0건일 수 있다(최소 점수 기준)
+                    self.assertTrue(doc['rows'])
             os.remove(os.path.join(d, 'kosis_origin.csv'))       # 한 모델 원천 없음 → 일부 실패
             self.assertEqual(runner.run(ALL_MODELS, csv_dir=d, out_dir=out, write_db=False, record=False), 2)
 
