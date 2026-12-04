@@ -1,6 +1,6 @@
 # 장애인 이동편의 공공데이터 멀티소스 수집·전처리 툴
 
-![version](https://img.shields.io/badge/version-v1.26.1-blue)
+![version](https://img.shields.io/badge/version-v1.27.0-blue)
 
 ## 개요
 장애인 이동편의·편의시설 관련 공공데이터를 소스별 수집 어댑터로 수집해, 파일 저장·정제·DB 적재까지 처리하는 Python 기반 툴입니다.
@@ -13,6 +13,8 @@
 - 현행 아키텍처: [docs/design/107-current-architecture.md](docs/design/107-current-architecture.md)
 
 > 이슈 #29 (v1.5.0) — 멀티 외부 API 소스 지원. `--ext-sys` CLI 또는 `EXT_SYS` 환경변수로 수집 대상 소스를 선택. 미지정 시 KOSIS 가 default (후방호환).
+
+> v1.27.0 — **데이터 분석 모델(머신러닝)** `analysis/` 추가. 지원고용 훈련 탈락 요인(이진 로지스틱 회귀), 장애 특성별 취업 직종군(다항 로지스틱 회귀), KOSIS 통계 이상 값 탐지(인위 오류 학습 분류 모델) 3종을 교차검증과 함께 돌려 결과를 분석 결과 테이블(`ana_*`)에 적재한다. 의존성은 `requirements-analysis.txt` 로 분리(분석 전용 가상환경), 정기 실행은 `scripts/run_analysis.sh`. 01 v1.20.0 과 함께 적용한다. 아래 「데이터 분석 모델」·`docs/ml/README.md` 참고.
 
 > v1.25.1 — 좌표 보정의 주소 재검색 키를 `KAKAO_KEY_FILE` 로 다른 서비스 설정 파일에서 읽을 수 있게 했다(키 값을 옮겨 적지 않고 한 곳에서 관리).
 
@@ -501,6 +503,28 @@ python main.py --mode db   --ext-sys STD_CALLTAXI   # 적재
 - 실행 요약: 매 실행 1줄이 `logs/run_summary.log` 에 누적됩니다(기존 날짜별 로그는 그대로 유지).
 - 실행 기록·이상 알림(v1.17.0): 매 실행 1행이 DB `sys_batch_run_log` 에 남고, 정기 실행(db 모드·전체 범위)이 실패하거나 실패 뒤 다시 성공하면 알림 메일을 보냅니다. 수신 주소는 DB `sys_ops_setting`(운영 콘솔에서 수정), 발신 방식은 `.env` 의 `MAIL_*` 설정입니다(`.env.example` 참고). 시험 발송: `python scripts/send_test_alert.py`.
 - 깨진 응답 재수신(v1.23.2): 행 단위 수집기(경기데이터드림·공공데이터포털 등)는 원천이 200 응답에 끊기거나 깨진 본문을 보내면 같은 주소를 2번 더 받아 봅니다. 그래도 깨져 있으면 그 작업을 멈추고(기존 데이터 유지) 알림 메일에 "다시 실행" 안내를 싣습니다. KOSIS 통계표 구조 변경 절차 문서 안내는 KOSIS 실패 메일에만 붙습니다.
+
+## 데이터 분석 모델 (`analysis/`, v1.27.0)
+
+수집한 고용·통계 데이터에 지도학습 모델 3종을 적용하고 결과를 분석 결과 테이블에 적재한다. 결과 테이블은 01-IITP-DABT-Database v1.20.0(`analysis_ml_v1200.sql`)이 만든다.
+
+| 모델 | 원천 | 결과 |
+|---|---|---|
+| 지원고용 훈련 탈락 요인 — 이진 로지스틱 회귀 (`DROPOUT_LOGIT`) | `emp_dis_supported_emp` | `ana_dropout_factor` 요인·범주별 오즈비 |
+| 취업 직종군(8개 군) — 다항 로지스틱 회귀 (`JOBGROUP_MNLOGIT`) | `emp_dis_employment_info` | `ana_job_group_dist` 관측·예측 비율 |
+| KOSIS 통계 이상 값 탐지 — 인위 오류 학습 분류 모델 (`KOSIS_ANOMALY`) | `stats_kosis_origin_data` | `ana_anomaly_alert` 이상 의심 값·검토 상태 |
+
+```bash
+python3 -m venv .venv-ana && .venv-ana/bin/pip install -r requirements.txt -r requirements-analysis.txt
+.venv-ana/bin/python -m analysis run                     # 세 모델, 결과 적재
+.venv-ana/bin/python -m analysis run --dry-run --out out/   # 적재 없이 결과 JSON 만
+# crontab 예시 — 매월 3일 07:30 (KOSIS·고용 파일데이터 수집 뒤)
+30 7 3 * * <PROJECT_DIR>/scripts/run_analysis.sh >> <PROJECT_DIR>/logs/analysis_cron.log 2>&1
+```
+
+- 모델 실행마다 `ana_model_run` 1행(버전·원천 판·평가지표), 배치 1회는 `sys_batch_run_log`(`ANA_ML`) 1행. 실패·정상화 알림은 수집 배치와 같다.
+- 탈락 요인은 요인 해석용, 직종군 분포는 현재 취업 구조 설명용(적합 직종 추천 아님), 이상 탐지는 원천 대조 후보 목록이다. 개인별 예측값은 저장하지 않는다.
+- 방법·평가·결과 읽기: [`docs/ml/README.md`](docs/ml/README.md)
 
 ## KOSIS 통계표 구조 변경 대응 (v1.17.0)
 

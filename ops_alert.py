@@ -85,6 +85,7 @@ JOB_LABELS = {
     'ODCLOUD_EMP': '장애인 고용 파일데이터 수집',
     'ODCLOUD_DIS': '장애인 파일데이터(고용 기록·복지 통계·BF 인증·지원기관) 수집',
     'STD_CALLTAXI': '교통약자이동지원센터(장애인콜택시) 수집',
+    'ANA_ML': '데이터 분석 모델 학습(머신러닝)',
 }
 
 _STAGE_LABELS = {'collect': '수집', 'db': '적재', 'batch': '배치'}
