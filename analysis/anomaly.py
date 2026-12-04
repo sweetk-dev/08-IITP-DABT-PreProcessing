@@ -17,9 +17,21 @@
     알림 정확도(알림 중 실제 넣은 오류 비율)를 세 방법에 대해 같은 조건으로 잰다.
 
 실제 운영
-    전 계열로 다시 학습한 모델로 원자료(오류를 넣지 않은 값)에 점수를 매기고, 점수 상위
-    ALERT_RATE 비율(최대 ALERT_MAX 건)을 ana_anomaly_alert 에 올린다. 사람이 원천과 대조해
+    전 계열로 다시 학습한 모델로 원자료(오류를 넣지 않은 값)에 점수를 매기고, 점수가
+    MIN_SCORE 이상인 값(최대 ALERT_MAX 건)을 ana_anomaly_alert 에 올린다. 사람이 원천과 대조해
     review_status 를 남긴다. 값을 자동으로 고치지 않는다.
+
+    왜 비율이 아니라 최소 점수인가
+        평가에서 알림 비율을 고정한 것은 넣은 오류 비율(1%)을 알기 때문이다. 실제 원천은 오류가
+        얼마나 있는지 모른다. 비율로 자르면 깨끗한 달에도 같은 수의 '의심 값'이 채워진다(대부분 정상).
+        점수 기준이면 목록 크기가 실제로 의심할 값의 수를 따라간다 — 문제없는 달에는 목록이 거의 빈다.
+        MIN_SCORE 0.3 은 평가에서 알림 비율 1% 와 같은 운영점이다(오류 1% 주입 평가 자료 기준
+        점수 0.3 이상 = 알림 비율 약 1.0%, 탐지율 약 74%, 알림 정확도 약 71%). 점수 0.1~0.3 구간의
+        실제 오류 비율은 5~12% 로, 이 구간을 올리면 목록 대부분이 정상 값이 된다.
+        점수는 인위 오류로 학습한 확률이라 실제 오류 비율에 맞춰진 값은 아니다 — 검토 결과
+        (review_status)가 쌓이면 다시 맞춘다. 평가 결과의 점수 구간별 실제 오류 비율은 실행마다
+        metrics.score_bins 에, 이 기준의 평가 성능은 metrics.min_score_op 에 남는다.
+        비율 칸이 0~100 밖인 값은 점수와 상관없이 올린다(정의상 틀린 값).
 
 계열 정의와 보완
     - 계열 = (통계표, 분류값 1~4, 항목). 연간(prd_se='A') 숫자 값만, 5개 시점 이상 관측된 계열만 쓴다.
@@ -63,7 +75,8 @@ TRAIN_RATE = 0.02                  # 학습 자료 오류 비율
 EVAL_SEEDS = (0, 1, 2, 3, 4)       # 평가 반복 난수
 EVAL_RATE = 0.01                   # 평가 자료 오류 비율
 BUDGETS = (0.005, 0.01, 0.02)      # 비교할 알림 비율
-ALERT_RATE = 0.005                 # 운영 알림 비율(평가 가능 지점 대비)
+MIN_SCORE = 0.3                    # 운영 알림 최소 점수 — 평가의 알림 비율 1% 운영점(위 설명)
+SCORE_BINS = (0.0, 0.1, 0.2, 0.3, 0.5, 0.7, 1.0)   # 평가 자료에서 점수 구간별 실제 오류 비율을 볼 구간
 ALERT_MAX = 500                    # 운영 알림 상한
 PER_TABLE_YEAR_MAX = 20           # 같은 표·같은 시점 알림 상한 — 한 번의 원천 오류(표 전체가 한 해만 어긋남)가
                                   # 목록을 채우지 않게 대표 지점만 남기고 나머지 건수는 요약에 남긴다
@@ -238,7 +251,7 @@ def evaluate(series: pd.DataFrame) -> dict:
     test_sids = set(sids[: len(sids) // 3])
     clf = _train(series[~series.sid.isin(test_sids)])
     test = series[series.sid.isin(test_sids)]
-    rows = []
+    rows, sup_scores, sup_inj = [], [], []
     for seed in EVAL_SEEDS:
         df = features(inject(test, EVAL_RATE, np.random.default_rng(seed)))
         ev = df.d_prev.notna().to_numpy()
@@ -249,6 +262,7 @@ def evaluate(series: pd.DataFrame) -> dict:
             iso = IsolationForest(n_estimators=300, random_state=0).fit(X[ev])
         scores = {"rule": rule_score(df), "iforest": -iso.score_samples(X),
                   "supervised": clf.predict_proba(X)[:, 1]}
+        sup_scores.append(scores["supervised"][ev]); sup_inj.append(inj[ev])
         for name, sc in scores.items():
             sc = np.where(ev, sc, -np.inf)
             order = np.argsort(-sc, kind="stable")
@@ -269,6 +283,18 @@ def evaluate(series: pd.DataFrame) -> dict:
     sup1 = R.loc[(EVAL_RATE, "supervised")] if (EVAL_RATE, "supervised") in R.index else None
     if sup1 is not None:
         out["by_fault_1pct"] = {t: rnd(sup1["rec_" + t], 3) for t in FAULT_TYPES}
+    # 운영 기준(최소 점수)으로 잘랐을 때의 평가 성능과, 점수 구간별 실제 오류 비율(5회 합산)
+    S = np.concatenate(sup_scores); I = np.concatenate(sup_inj)
+    hit = S >= MIN_SCORE
+    out["min_score_op"] = {"min_score": MIN_SCORE, "alert_rate": rnd(hit.mean(), 4),
+                           "recall": rnd(I[hit].sum() / max(I.sum(), 1), 3),
+                           "precision": rnd(I[hit].mean() if hit.any() else np.nan, 3)}
+    bins = []
+    for lo, hi in zip(SCORE_BINS[:-1], SCORE_BINS[1:]):
+        m = (S >= lo) & ((S < hi) if hi < 1.0 else (S <= hi))
+        bins.append({"from": lo, "to": hi, "points_per_run": rnd(m.sum() / len(EVAL_SEEDS), 1),
+                     "error_ratio": rnd(I[m].mean() if m.any() else np.nan, 3)})
+    out["score_bins"] = bins
     return out
 
 
@@ -310,8 +336,10 @@ def score_real(series: pd.DataFrame, clf):
     small = cand.unit_nm.isin(COUNT_UNITS) & ((cand.x - cand.prev).abs() < ABS_FLOOR)
     n_eval = int(len(cand))
     cand = cand[~small]
-    n_alert = min(int(n_eval * ALERT_RATE), ALERT_MAX)
-    above = cand.sort_values(["score", "sid", "year"], ascending=[False, True, True]).head(n_alert)
+    # 비율 칸이 0~100 밖인 값은 정의상 틀린 값이라 점수와 상관없이 올린다
+    keep = (cand.score >= MIN_SCORE) | (cand.out_range > 0)
+    below = int((~keep).sum())
+    above = cand[keep].sort_values(["score", "sid", "year"], ascending=[False, True, True]).head(ALERT_MAX)
     # 같은 표·같은 시점은 점수 상위 PER_TABLE_YEAR_MAX 건만 남긴다. 접힌 건수는 표·시점별로 요약에 둔다.
     above = above.assign(_ty_rank=above.groupby(["tbl_id", "prd_de"]).cumcount())
     top = above[above._ty_rank < PER_TABLE_YEAR_MAX]
@@ -329,7 +357,8 @@ def score_real(series: pd.DataFrame, clf):
     # 규칙 기준선을 그대로 운영에 쓰면 원자료에서 얼마나 알림이 뜨는지(정상 변동 포함) — 비교용
     rule_hit = ((np.where(full.ratio_unit, full.d_prev.abs() > 20, full.d_prev.abs() > np.log(1.5)))
                 | (full.out_range > 0))[ev]
-    summary = {"eval_points": n_eval, "small_change_excluded": int(small.sum()), "alerts": len(rows),
+    summary = {"eval_points": n_eval, "small_change_excluded": int(small.sum()), "below_min_score": below,
+               "alerts": len(rows),
                "above_threshold": int(len(above)), "folded": int(len(above) - len(top)), "top_table_years": folded,
                "rule_alert_rate_raw": rnd(rule_hit.mean(), 4),
                "alert_tables": int(top.tbl_id.nunique()) if len(top) else 0}
@@ -352,7 +381,7 @@ def run(source) -> dict:
     params = {"rule_version": RULE_VERSION, "min_points": MIN_POINTS, "fault_types": FAULT_TYPES,
               "split_seed": SPLIT_SEED, "train_seeds": list(TRAIN_SEEDS), "train_rate": TRAIN_RATE,
               "eval_seeds": list(EVAL_SEEDS), "eval_rate": EVAL_RATE, "budgets": list(BUDGETS),
-              "alert_rate": ALERT_RATE, "alert_max": ALERT_MAX, "per_table_year_max": PER_TABLE_YEAR_MAX,
+              "min_score": MIN_SCORE, "alert_max": ALERT_MAX, "per_table_year_max": PER_TABLE_YEAR_MAX,
               "abs_floor": ABS_FLOOR,
               "count_units": list(COUNT_UNITS), "rank_tables": {k: list(v) for k, v in RANK_TABLES.items()},
               "exclude_tables": list(EXCLUDE_TABLES),
