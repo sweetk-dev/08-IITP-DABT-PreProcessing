@@ -1,6 +1,10 @@
 import logging
 import json
 import xml.etree.ElementTree as ET
+# 외부에서 받은 XML 은 엔티티 선언을 받지 않는 파서로 읽는다. 형식 오류는 표준 파서와 같은 ET.ParseError,
+# 엔티티 선언이 든 문서는 DefusedXmlException(ValueError 의 하위)으로 알린다.
+from defusedxml import ElementTree as SafeET
+from defusedxml.common import DefusedXmlException
 from sqlalchemy.orm import sessionmaker
 from db import engine
 from datetime import datetime
@@ -487,8 +491,8 @@ def _describe_error_body(body):
         return None
     if stripped.startswith('<'):
         try:
-            root = ET.fromstring(stripped)
-        except ET.ParseError:
+            root = SafeET.fromstring(stripped)
+        except (ET.ParseError, DefusedXmlException):
             return None
         # 루트 자신이 err 인 경우와 하위 요소인 경우를 모두 본다.
         err = root.text if root.tag == 'err' else root.findtext('.//err')
@@ -566,7 +570,7 @@ def _parse_latest_file_for_latest_date(latest_path):
             if val:
                 send_de_list.append(val)
     else:
-        tree = ET.parse(latest_path)
+        tree = SafeET.parse(latest_path)
         root = tree.getroot()
         send_de_list = [row.findtext('SendDe') for row in root.findall('.//MetaRow') if row.findtext('SendDe')]
     # YYYY-MM-DD 형식 (예: 2024-12-30)
@@ -920,7 +924,7 @@ def parse_xml_skip_leading_nonxml(file_path):
     else:
         raise ValueError("XML 시작 태그를 찾을 수 없습니다.")
     xml_str = ''.join(lines[xml_start:])
-    return ET.fromstring(xml_str)
+    return SafeET.fromstring(xml_str)
 
 def _insert_metadata(session, meta_path, file_info, stats_src, stats_data_info, latest_date, item_obj=None):
     """

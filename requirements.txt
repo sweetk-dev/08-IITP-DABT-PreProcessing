@@ -4,6 +4,9 @@ requests>=2.32.4
 # 환경변수 관리
 python-dotenv>=1.0.1
 
+# 외부 응답 XML 파싱(엔티티 선언을 받지 않는 파서)
+defusedxml>=0.7.1
+
 # DB ORM
 # 2.1 부터 접속 주소 'postgresql://' 의 기본 드라이버가 psycopg2 → psycopg(3) 로 바뀐다.
 # 아래 드라이버(psycopg2-binary)와 짝을 맞춘 2.0 계열로 고정한다. 2.1 로 올릴 때는
