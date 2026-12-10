@@ -13,6 +13,8 @@ import time
 import xml.etree.ElementTree as ET
 from typing import Any, List, Optional
 
+from defusedxml import ElementTree as SafeET   # 외부 응답 XML 은 엔티티 선언을 받지 않는 파서로 읽는다
+
 from collectors.base import BaseCollector, _mask_url
 from file_utils import mask_auth_in_text
 
@@ -122,7 +124,7 @@ class MobilityCollector(BaseCollector):
 
     def get_xml(self, url: str) -> ET.Element:
         resp = self.http_get(url, timeout=30, retries=2, backoff_sec=1.0)
-        return ET.fromstring(resp.text)
+        return SafeET.fromstring(resp.text)
 
     @staticmethod
     def pause():
